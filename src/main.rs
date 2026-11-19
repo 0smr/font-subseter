@@ -137,7 +137,7 @@ fn load_glyphs(
     entries.sort_by(|a, b| a.0.cmp(&b.0));
 
     let mut encoded = BTreeSet::new();
-    let mut previous = "";
+    let mut names = BTreeSet::new();
     let mut icons = Vec::new();
     for (name, entry) in &entries {
         ensure!(
@@ -145,11 +145,14 @@ fn load_glyphs(
                 && name.as_bytes()[0].is_ascii_alphabetic()
                 && name
                     .bytes()
-                    .all(|c| c.is_ascii_alphanumeric() || b"-_".contains(&c)),
-            "invalid glyph name {name:?}: use 2–63 ASCII letters, digits, hyphens or underscores, starting with a letter"
+                    .all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c)),
+            "invalid glyph name {name:?}: use 2–63 ASCII letters, digits, hyphens, periods or underscores, starting with a letter"
         );
-        ensure!(previous != name, "duplicate glyph name {name:?}");
-        previous = name;
+        let normalized = name.replace(['-', '.'], "_");
+        ensure!(
+            names.insert(normalized.clone()),
+            "duplicate glyph name after normalization: {name:?} becomes {normalized:?}"
+        );
         let codepoint = match entry {
             Entry::Codepoint(value)
             | Entry::Font {
@@ -210,7 +213,7 @@ fn load_glyphs(
             }
         };
         icons.push(font::Icon {
-            name: name.clone(),
+            name: normalized,
             codepoint,
             glyph,
             advance,

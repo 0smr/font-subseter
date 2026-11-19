@@ -53,7 +53,7 @@ pub fn build(family: &str, icons: &[Icon]) -> Result<Vec<u8>> {
     );
     for (index, icon) in icons.iter().enumerate() {
         cmap.insert(icon.codepoint, GlyphId16::new((index + 1) as u16));
-        glyph_names.push(icon.name.replace('-', "."));
+        glyph_names.push(icon.name.clone());
         let lsb = if icon.glyph.contours.is_empty() {
             glyf.add_glyph(&Glyph::Empty)?;
             0

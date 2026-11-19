@@ -25,7 +25,7 @@ fn builds_and_shapes_svg_and_font_icons() {
         r#"{
             "close":"U+F0123",
             "close-box":{"svg":"shape.svg","codepoint":"U+E000"},
-            "remap":{"font":2,"source_codepoint":"U+F0123","codepoint":"U+E001"}
+            "re.map":{"font":2,"source_codepoint":"U+F0123","codepoint":"U+E001"}
         }"#,
     )
     .unwrap();
@@ -47,11 +47,11 @@ fn builds_and_shapes_svg_and_font_icons() {
     let shaper = data.shaper(&font).build();
     for (name, encoded) in [
         ("close", '\u{F0123}'),
-        ("close-box", '\u{E000}'),
-        ("remap", '\u{E001}'),
+        ("close_box", '\u{E000}'),
+        ("re_map", '\u{E001}'),
     ] {
         let id = ttf.glyph_index(encoded).unwrap();
-        assert_eq!(ttf.glyph_name(id), Some(name.replace('-', ".").as_str()));
+        assert_eq!(ttf.glyph_name(id), Some(name));
         let bbox = ttf.glyph_bounding_box(id).unwrap();
         assert_eq!((bbox.y_min, bbox.y_max), (50, 950));
         for text in [name, &encoded.to_string()] {
@@ -79,6 +79,14 @@ fn builds_and_shapes_svg_and_font_icons() {
     assert!(!result.status.success());
     assert!(String::from_utf8_lossy(&result.stderr).contains("U+F0123 is missing"));
     assert!(!path.join("missing.ttf").exists());
+
+    fs::write(path.join("collision.json"), r#"{"a-b":{"svg":"shape.svg","codepoint":"U+E000"},"a.b":{"svg":"shape.svg","codepoint":"U+E001"}}"#).unwrap();
+    let result = run(path, "collision.json", "collision.ttf", &[]);
+    assert!(!result.status.success());
+    assert!(
+        String::from_utf8_lossy(&result.stderr)
+            .contains("duplicate glyph name after normalization")
+    );
 }
 
 fn run(path: &Path, mapping: &str, output: &str, sources: &[&str]) -> std::process::Output {
