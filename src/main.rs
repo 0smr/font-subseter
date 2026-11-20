@@ -18,43 +18,41 @@ const USAGE: &str =
     "Usage: font-subsetter --mapping ICONS.json --output FONT.ttf [--family NAME] [FONT ...]";
 
 #[derive(Deserialize)]
-#[serde(untagged, deny_unknown_fields)]
+#[serde(untagged)]
 enum Entry {
-    Codepoint(String),
-    Font {
-        font: usize,
-        codepoint: String,
-        source_codepoint: Option<String>,
-    },
-    Svg {
-        svg: PathBuf,
-        codepoint: String,
-    },
+    Same(bool),
+    Name(String),
+    Object(Details),
 }
 
-struct Mapping(Vec<(String, Entry)>);
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Details {
+    source: Option<String>,
+    source_codepoint: Option<String>,
+    codepoint: Option<String>,
+    svg: Option<PathBuf>,
+}
 
-impl<'de> Deserialize<'de> for Mapping {
+struct Ordered<T>(Vec<(String, T)>);
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Ordered<T> {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        struct MappingVisitor;
-
-        impl<'de> Visitor<'de> for MappingVisitor {
-            type Value = Mapping;
-
-            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-                formatter.write_str("an object mapping glyph names to sources")
+        struct OrderedVisitor<T>(std::marker::PhantomData<T>);
+        impl<'de, T: Deserialize<'de>> Visitor<'de> for OrderedVisitor<T> {
+            type Value = Ordered<T>;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("an object")
             }
-
-            fn visit_map<A: MapAccess<'de>>(self, mut entries: A) -> Result<Mapping, A::Error> {
+            fn visit_map<A: MapAccess<'de>>(self, mut entries: A) -> Result<Self::Value, A::Error> {
                 let mut items = Vec::new();
                 while let Some(entry) = entries.next_entry()? {
                     items.push(entry);
                 }
-                Ok(Mapping(items))
+                Ok(Ordered(items))
             }
         }
-
-        deserializer.deserialize_map(MappingVisitor)
+        deserializer.deserialize_map(OrderedVisitor(std::marker::PhantomData))
     }
 }
 
@@ -89,6 +87,7 @@ fn run() -> Result<()> {
             Ok((path, bytes))
         })
         .collect::<Result<Vec<_>>>()?;
+
     let sources = source_data
         .iter()
         .map(|(path, bytes)| {
@@ -106,8 +105,11 @@ fn run() -> Result<()> {
     let glyphs = load_glyphs(&mapping, &sources)?;
     let bytes = font::build(&family, &glyphs)?;
     let directory = parent(&output);
+
     fs::create_dir_all(directory)?;
+
     let mut staged = tempfile::NamedTempFile::new_in(directory)?;
+
     staged.write_all(&bytes)?;
     staged
         .persist_noclobber(&output)
@@ -131,89 +133,111 @@ fn load_glyphs(
     sources: &[(&PathBuf, ttf_parser::Face<'_>)],
 ) -> Result<Vec<font::Icon>> {
     let bytes = fs::read(mapping).with_context(|| format!("reading {}", mapping.display()))?;
-    let Mapping(mut entries) =
+    let Ordered(groups): Ordered<Ordered<Entry>> =
         serde_json::from_slice(&bytes).with_context(|| format!("parsing {}", mapping.display()))?;
-    ensure!(!entries.is_empty(), "the glyph mapping is empty");
-    entries.sort_by(|a, b| a.0.cmp(&b.0));
-
-    let mut encoded = BTreeSet::new();
+    let mut filenames = BTreeSet::new();
+    for (path, _) in sources {
+        let filename = path.file_name().context("font path has no filename")?;
+        ensure!(
+            filenames.insert(filename),
+            "ambiguous font filename: {}",
+            path.display()
+        );
+    }
     let mut names = BTreeSet::new();
-    let mut icons = Vec::new();
-    for (name, entry) in &entries {
-        ensure!(
-            (2..=63).contains(&name.len())
-                && name.as_bytes()[0].is_ascii_alphabetic()
-                && name
-                    .bytes()
-                    .all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c)),
-            "invalid glyph name {name:?}: use 2–63 ASCII letters, digits, hyphens, periods or underscores, starting with a letter"
-        );
-        let normalized = name.replace(['-', '.'], "_");
-        ensure!(
-            names.insert(normalized.clone()),
-            "duplicate glyph name after normalization: {name:?} becomes {normalized:?}"
-        );
-        let codepoint = match entry {
-            Entry::Codepoint(value)
-            | Entry::Font {
-                codepoint: value, ..
-            }
-            | Entry::Svg {
-                codepoint: value, ..
-            } => parse_codepoint(value),
-        }
-        .with_context(|| format!("invalid codepoint for {name}"))?;
-        ensure!(
-            encoded.insert(codepoint),
-            "duplicate codepoint U+{:04X}",
-            codepoint as u32
-        );
-        let (glyph, advance) = match entry {
-            Entry::Codepoint(_) => {
-                let Some((path, face, id)) = sources.iter().find_map(|(path, face)| {
-                    face.glyph_index(codepoint).map(|id| (path, face, id))
-                }) else {
-                    bail!(
-                        "{name}: U+{:04X} is missing from all input fonts",
-                        codepoint as u32
-                    );
-                };
-                outline::from_font(face, id)
-                    .with_context(|| format!("reading glyph {name} from {}", path.display()))?
-            }
-            Entry::Font {
-                font,
-                source_codepoint,
-                ..
-            } => {
-                let Some((path, face)) = font.checked_sub(1).and_then(|index| sources.get(index))
-                else {
-                    bail!("{name}: font index {font} is outside the input font list");
-                };
-                let input = source_codepoint
-                    .as_deref()
-                    .map(parse_codepoint)
-                    .transpose()
-                    .with_context(|| format!("invalid source codepoint for {name}"))?
-                    .unwrap_or(codepoint);
-                let id = face.glyph_index(input).with_context(|| {
-                    format!(
-                        "{name}: U+{:04X} is missing from {}",
-                        input as u32,
-                        path.display()
+    let mut encoded = BTreeSet::new();
+    let mut pending = Vec::new();
+    for (group, Ordered(entries)) in groups {
+        let source = if group == "svg" {
+            None
+        } else {
+            Some(
+                sources
+                    .iter()
+                    .find(|(path, _)| path.file_name().is_some_and(|f| f == group.as_str()))
+                    .with_context(|| format!("unknown font filename {group:?}"))?,
+            )
+        };
+        for (name, entry) in entries {
+            ensure!(
+                (2..=63).contains(&name.len())
+                    && name.as_bytes()[0].is_ascii_alphabetic()
+                    && name
+                        .bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || b"-_ .".contains(&c) && c != b' '),
+                "invalid glyph name {name:?}"
+            );
+            let normalized = name.replace(['-', '.'], "_");
+            let (source_name, source_cp, codepoint, svg) = match entry {
+                Entry::Same(true) if source.is_some() => (Some(name.clone()), None, None, None),
+                Entry::Name(value) if source.is_some() => (Some(value), None, None, None),
+                Entry::Object(d) => (d.source, d.source_codepoint, d.codepoint, d.svg),
+                _ => bail!("invalid entry for {name}"),
+            };
+            let codepoint = codepoint
+                .as_deref()
+                .map(parse_codepoint)
+                .transpose()
+                .with_context(|| format!("invalid codepoint for {name}"))?;
+            let (glyph, advance) = if let Some((path, face)) = source {
+                ensure!(
+                    svg.is_none() && (source_name.is_some() ^ source_cp.is_some()),
+                    "{name}: specify exactly one source or source_codepoint"
+                );
+                let id = if let Some(cp) = source_cp {
+                    face.glyph_index(
+                        parse_codepoint(&cp)
+                            .with_context(|| format!("invalid source codepoint for {name}"))?,
                     )
-                })?;
+                } else {
+                    let target = source_name.unwrap();
+                    (0..face.number_of_glyphs())
+                        .map(ttf_parser::GlyphId)
+                        .find(|&id| face.glyph_name(id) == Some(target.as_str()))
+                };
+                let Some(id) = id else {
+                    eprintln!("Warning: {group}: source glyph for {name} not found; skipped");
+                    continue;
+                };
                 outline::from_font(face, id)
                     .with_context(|| format!("reading glyph {name} from {}", path.display()))?
+            } else {
+                ensure!(
+                    source_name.is_none() && source_cp.is_none() && svg.is_some(),
+                    "{name}: SVG entry must specify svg"
+                );
+                outline::from_svg(&parent(mapping).join(svg.unwrap()))
+                    .with_context(|| format!("reading SVG glyph {name}"))?
+            };
+            if names.contains(&normalized) || codepoint.is_some_and(|cp| encoded.contains(&cp)) {
+                eprintln!("Warning: {group}: conflicting name or codepoint for {name}; skipped");
+                continue;
             }
-            Entry::Svg { svg, .. } => {
-                let path = parent(mapping).join(svg);
-                outline::from_svg(&path)
-                    .with_context(|| format!("reading glyph {name} from {}", path.display()))?
+            names.insert(normalized.clone());
+            if let Some(cp) = codepoint {
+                encoded.insert(cp);
             }
+            pending.push((normalized, codepoint, glyph, advance));
+        }
+    }
+    ensure!(!pending.is_empty(), "no valid glyphs in mapping");
+    let mut next = 0xE000;
+    let mut icons = Vec::new();
+    for (name, codepoint, glyph, advance) in pending {
+        let codepoint = if let Some(cp) = codepoint {
+            cp
+        } else {
+            while next <= 0xF8FF && encoded.contains(&char::from_u32(next).unwrap()) {
+                next += 1;
+            }
+            ensure!(next <= 0xF8FF, "private-use codepoint range exhausted");
+            let cp = char::from_u32(next).unwrap();
+            encoded.insert(cp);
+            next += 1;
+            cp
         };
         icons.push(font::Icon {
-            name: normalized,
+            name,
             codepoint,
             glyph,
             advance,

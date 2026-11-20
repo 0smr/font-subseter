@@ -8,7 +8,7 @@ With this repository checked out at `tools/font-subsetter` inside a parent proje
 
 ```sh
 cargo run --release --locked --manifest-path tools/font-subsetter/Cargo.toml -- \
-  --mapping icons.json --output assets/icons.ttf --family "Project Icons" \
+  --mapping icons.json --output assets/icons.ttf --family "Icon Font" \
   vendor/first.ttf vendor/second.otf
 ```
 
@@ -18,23 +18,21 @@ Rust and Cargo are the only build tools required. The default family is `Subset 
 
 ```json
 {
-  "close": "U+F0156",
-  "close-box": {
-    "font": 2,
-    "source_codepoint": "U+F0156",
-    "codepoint": "U+E001"
-  },
-  "app-logo": {
-    "svg": "icons/logo.svg",
-    "codepoint": "U+E002"
-  }
+    "first.ttf": {
+        "info": true,
+        "close": "close_circle",
+        "close-box": {"source_codepoint": "U+F0156", "codepoint": "U+E001"},
+        "square": {"source": "close_square"}
+    },
+    "svg": {
+        "app-logo": {"svg": "icons/logo.svg", "codepoint": "U+E002"}
+    }
 }
 ```
 
-- A string looks up a codepoint in the first input font that contains it and uses the same codepoint in the output. Existing Anahita font-subset mappings work as-is.
-- A font object selects an input by its 1-based position. Omit `source_codepoint` to use the output codepoint for lookup.
-- An SVG object resolves its path relative to the mapping file. For SVG-only builds, omit the positional font inputs.
-- Use unique `U+XXXX` output codepoints with four to six hex digits. Private-use codepoints are customary for icons. Names are case-sensitive, start with an ASCII letter, and contain 2–63 ASCII letters, digits, hyphens, periods, or underscores. Hyphens and periods become underscores in output glyph names and ligatures: `close-box` and `close.box` each become `close_box`. Names must remain unique after this replacement. The longest match wins when names share a prefix.
+Font groups match input filenames; `svg` is reserved. `true` selects a source glyph with the same name, and a string selects a source glyph by name. Objects select a source glyph by name or codepoint. SVG paths are relative to the mapping file. Missing glyphs and later conflicting names or explicit codepoints are skipped with a warning.
+
+Output codepoints are optional. Explicit values are reserved first; other icons receive sequential values from `U+E000` to `U+F8FF` in mapping order. Adding or removing icons can change automatic values. Explicit values use `U+XXXX` notation with four to six hex digits. Names are case-sensitive, start with an ASCII letter, and contain 2–63 ASCII letters, digits, hyphens, periods, or underscores. Hyphens and periods become underscores in output glyph names and ligatures. The longest match wins when names share a prefix.
 
 The output is a static, unhinted icon font. The tool rebuilds selected TrueType and CFF outlines at 1000 units per em, resolves composite outlines, scales advances, and uses default instances of variable inputs. Source shaping tables and metadata are replaced by the generated font's tables. Color and bitmap glyphs, font collections, and compressed webfont inputs are unsupported. Keep the input licenses and attribution when redistributing the result.
 

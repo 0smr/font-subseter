@@ -16,28 +16,22 @@ fn builds_and_shapes_svg_and_font_icons() {
     .unwrap();
     fs::write(
         path.join("source.json"),
-        r#"{"source-icon":{"svg":"shape.svg","codepoint":"U+F0123"}}"#,
+        r#"{"svg":{"source-icon":{"svg":"shape.svg","codepoint":"U+F0123"}}}"#,
     )
     .unwrap();
     assert!(run(path, "source.json", "source.ttf", &[]).status.success());
     fs::write(
         path.join("mixed.json"),
         r#"{
-            "close":"U+F0123",
-            "close-box":{"svg":"shape.svg","codepoint":"U+E000"},
-            "re.map":{"font":2,"source_codepoint":"U+F0123","codepoint":"U+E001"}
+            "source.ttf":{"close":"source_icon","re.map":{"source_codepoint":"U+F0123","codepoint":"U+E001"}},
+            "svg":{"close-box":{"svg":"shape.svg","codepoint":"U+E000"}}
         }"#,
     )
     .unwrap();
     assert!(
-        run(
-            path,
-            "mixed.json",
-            "mixed.ttf",
-            &["source.ttf", "source.ttf"]
-        )
-        .status
-        .success()
+        run(path, "mixed.json", "mixed.ttf", &["source.ttf"])
+            .status
+            .success()
     );
 
     let bytes = fs::read(path.join("mixed.ttf")).unwrap();
@@ -46,7 +40,7 @@ fn builds_and_shapes_svg_and_font_icons() {
     let data = ShaperData::new(&font);
     let shaper = data.shaper(&font).build();
     for (name, encoded) in [
-        ("close", '\u{F0123}'),
+        ("close", '\u{E002}'),
         ("close_box", '\u{E000}'),
         ("re_map", '\u{E001}'),
     ] {
@@ -65,28 +59,20 @@ fn builds_and_shapes_svg_and_font_icons() {
         }
     }
 
-    let result = run(
-        path,
-        "mixed.json",
-        "mixed.ttf",
-        &["source.ttf", "source.ttf"],
-    );
+    let result = run(path, "mixed.json", "mixed.ttf", &["source.ttf"]);
     assert!(!result.status.success());
     assert!(String::from_utf8_lossy(&result.stderr).contains("creating mixed.ttf"));
     assert_eq!(fs::read(path.join("mixed.ttf")).unwrap(), bytes);
 
     let result = run(path, "mixed.json", "missing.ttf", &[]);
     assert!(!result.status.success());
-    assert!(String::from_utf8_lossy(&result.stderr).contains("U+F0123 is missing"));
+    assert!(String::from_utf8_lossy(&result.stderr).contains("unknown font filename"));
     assert!(!path.join("missing.ttf").exists());
 
-    fs::write(path.join("collision.json"), r#"{"a-b":{"svg":"shape.svg","codepoint":"U+E000"},"a.b":{"svg":"shape.svg","codepoint":"U+E001"}}"#).unwrap();
+    fs::write(path.join("collision.json"), r#"{"svg":{"a-b":{"svg":"shape.svg","codepoint":"U+E000"},"a.b":{"svg":"shape.svg","codepoint":"U+E001"}}}"#).unwrap();
     let result = run(path, "collision.json", "collision.ttf", &[]);
-    assert!(!result.status.success());
-    assert!(
-        String::from_utf8_lossy(&result.stderr)
-            .contains("duplicate glyph name after normalization")
-    );
+    assert!(result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("conflicting"));
 }
 
 fn run(path: &Path, mapping: &str, output: &str, sources: &[&str]) -> std::process::Output {

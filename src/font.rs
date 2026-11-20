@@ -51,9 +51,11 @@ pub fn build(family: &str, icons: &[Icon]) -> Result<Vec<u8>> {
         icons.len() <= 32_000,
         "too many icons for a single TrueType font"
     );
+
     for (index, icon) in icons.iter().enumerate() {
         cmap.insert(icon.codepoint, GlyphId16::new((index + 1) as u16));
         glyph_names.push(icon.name.clone());
+
         let lsb = if icon.glyph.contours.is_empty() {
             glyf.add_glyph(&Glyph::Empty)?;
             0
@@ -88,6 +90,7 @@ pub fn build(family: &str, icons: &[Icon]) -> Result<Vec<u8>> {
 
     // Every input character needs its own glyph ID for GSUB to distinguish names.
     let letters: BTreeSet<_> = icons.iter().flat_map(|icon| icon.name.chars()).collect();
+
     for letter in letters {
         if let std::collections::btree_map::Entry::Vacant(mapping) = cmap.entry(letter) {
             mapping.insert(GlyphId16::new(glyph_names.len() as u16));
@@ -113,6 +116,7 @@ pub fn build(family: &str, icons: &[Icon]) -> Result<Vec<u8>> {
         index_to_loc_format: i16::from(format == LocaFormat::Long),
         ..Head::default()
     };
+
     let hhea = Hhea {
         ascender: ascent.into(),
         descender: descent.into(),
@@ -129,6 +133,7 @@ pub fn build(family: &str, icons: &[Icon]) -> Result<Vec<u8>> {
         number_of_h_metrics: glyph_count,
         ..Hhea::default()
     };
+
     let maxp = Maxp {
         num_glyphs: glyph_count,
         max_points: Some(max_points),
@@ -145,6 +150,7 @@ pub fn build(family: &str, icons: &[Icon]) -> Result<Vec<u8>> {
         max_component_elements: Some(0),
         max_component_depth: Some(0),
     };
+
     let char_index = |c: &char| u16::try_from(*c as u32).unwrap_or(u16::MAX);
     let (advance_sum, advance_count) = metrics
         .iter()
@@ -152,6 +158,7 @@ pub fn build(family: &str, icons: &[Icon]) -> Result<Vec<u8>> {
         .fold((0u64, 0u64), |(sum, count), metric| {
             (sum + u64::from(metric.advance), count + 1)
         });
+
     let os2 = Os2 {
         x_avg_char_width: (advance_sum / advance_count).min(i16::MAX as u64) as i16,
         ach_vend_id: Tag::new(b"NONE"),
@@ -220,6 +227,7 @@ fn name_table(family: &str) -> Result<Name> {
 
 fn ligatures(icons: &[Icon], cmap: &BTreeMap<char, GlyphId16>) -> Gsub {
     let mut sets: BTreeMap<_, Vec<_>> = BTreeMap::new();
+
     for icon in icons {
         let mut sequence = icon.name.chars().map(|c| cmap[&c]);
         let first = sequence.next().unwrap();
@@ -227,7 +235,9 @@ fn ligatures(icons: &[Icon], cmap: &BTreeMap<char, GlyphId16>) -> Gsub {
             .or_default()
             .push(Ligature::new(cmap[&icon.codepoint], sequence.collect()));
     }
+
     let mut subtables = Vec::new();
+
     for (first, mut set) in sets {
         // OpenType tries entries in order, so a shared prefix must come last.
         set.sort_by_key(|ligature| std::cmp::Reverse(ligature.component_glyph_ids.len()));
@@ -240,6 +250,7 @@ fn ligatures(icons: &[Icon], cmap: &BTreeMap<char, GlyphId16>) -> Gsub {
             )));
         }
     }
+
     Gsub::new(
         ScriptList::new(
             [b"DFLT", b"latn"]
