@@ -20,7 +20,7 @@ In an interactive terminal, a single progress line shows the glyph currently bei
 
 ## Mapping file
 
-Pass either a `.json` or `.jsonc` mapping to `--mapping`. Files ending in `.jsonc` support `//` line comments, `/* ... */` block comments, and trailing commas.
+Pass either a `.json` or `.jsonc` mapping to `--mapping`. Both support `//` line comments, `/* ... */` block comments, and trailing commas.
 
 ```json
 {

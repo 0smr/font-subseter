@@ -161,29 +161,23 @@ fn load_glyphs(
     sources: &[(&PathBuf, ttf_parser::Face<'_>)],
     quiet: bool,
 ) -> Result<Vec<font::Icon>> {
-    let bytes = fs::read(mapping).with_context(|| format!("reading {}", mapping.display()))?;
-    let parsing_context = || format!("parsing {}", mapping.display());
-    let Ordered(groups): Ordered<Ordered<Entry>> = if mapping
-        .extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("jsonc"))
-    {
-        let options = jsonc_parser::ParseOptions {
-            allow_comments: true,
-            allow_trailing_commas: true,
-            allow_loose_object_property_names: false,
-            allow_missing_commas: false,
-            allow_single_quoted_strings: false,
-            allow_hexadecimal_numbers: false,
-            allow_unary_plus_numbers: false,
-            allow_bare_decimal_point_numbers: false,
-            allow_non_finite_numbers: false,
-            allow_extended_string_escapes: false,
-        };
-        let input = std::str::from_utf8(&bytes).with_context(parsing_context)?;
-        jsonc_parser::parse_to_serde_value(input, &options).with_context(parsing_context)?
-    } else {
-        serde_json::from_slice(&bytes).with_context(parsing_context)?
+    let input =
+        fs::read_to_string(mapping).with_context(|| format!("reading {}", mapping.display()))?;
+    let options = jsonc_parser::ParseOptions {
+        allow_comments: true,
+        allow_trailing_commas: true,
+        allow_loose_object_property_names: false,
+        allow_missing_commas: false,
+        allow_single_quoted_strings: false,
+        allow_hexadecimal_numbers: false,
+        allow_unary_plus_numbers: false,
+        allow_bare_decimal_point_numbers: false,
+        allow_non_finite_numbers: false,
+        allow_extended_string_escapes: false,
     };
+    let Ordered(groups): Ordered<Ordered<Entry>> =
+        jsonc_parser::parse_to_serde_value(&input, &options)
+            .with_context(|| format!("parsing {}", mapping.display()))?;
     let mut filenames = BTreeSet::new();
     for (path, _) in sources {
         let filename = path.file_name().context("font path has no filename")?;
