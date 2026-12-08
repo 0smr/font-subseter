@@ -15,7 +15,7 @@ use serde::{
     de::{MapAccess, Visitor},
 };
 
-const USAGE: &str = "Usage: font-subsetter --mapping ICONS.json --output FONT.ttf [--family NAME] [--weight=VALUE] [-q|--quiet] [FONT ...]";
+const USAGE: &str = "Usage: font-subsetter --mapping ICONS.json[c] --output FONT.ttf [--family NAME] [--weight=VALUE] [-q|--quiet] [FONT ...]";
 const WEIGHT_AXIS: ttf_parser::Tag = ttf_parser::Tag::from_bytes(b"wght");
 
 #[derive(Deserialize)]
@@ -162,8 +162,28 @@ fn load_glyphs(
     quiet: bool,
 ) -> Result<Vec<font::Icon>> {
     let bytes = fs::read(mapping).with_context(|| format!("reading {}", mapping.display()))?;
-    let Ordered(groups): Ordered<Ordered<Entry>> =
-        serde_json::from_slice(&bytes).with_context(|| format!("parsing {}", mapping.display()))?;
+    let parsing_context = || format!("parsing {}", mapping.display());
+    let Ordered(groups): Ordered<Ordered<Entry>> = if mapping
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("jsonc"))
+    {
+        let options = jsonc_parser::ParseOptions {
+            allow_comments: true,
+            allow_trailing_commas: true,
+            allow_loose_object_property_names: false,
+            allow_missing_commas: false,
+            allow_single_quoted_strings: false,
+            allow_hexadecimal_numbers: false,
+            allow_unary_plus_numbers: false,
+            allow_bare_decimal_point_numbers: false,
+            allow_non_finite_numbers: false,
+            allow_extended_string_escapes: false,
+        };
+        let input = std::str::from_utf8(&bytes).with_context(parsing_context)?;
+        jsonc_parser::parse_to_serde_value(input, &options).with_context(parsing_context)?
+    } else {
+        serde_json::from_slice(&bytes).with_context(parsing_context)?
+    };
     let mut filenames = BTreeSet::new();
     for (path, _) in sources {
         let filename = path.file_name().context("font path has no filename")?;

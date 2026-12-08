@@ -6,6 +6,7 @@ publish = false
 
 [dependencies]
 anyhow = "1"
+jsonc-parser = { version = "0.34", features = ["serde"] }
 kurbo = "0.13"
 pico-args = { version = "0.5", features = ["eq-separator"] }
 roxmltree = "0.21"

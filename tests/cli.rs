@@ -48,6 +48,27 @@ fn builds_and_shapes_svg_and_font_icons() {
     );
 
     let bytes = fs::read(path.join("mixed.ttf")).unwrap();
+    fs::write(
+        path.join("mixed.jsonc"),
+        r#"{
+            // Import from the source font first.
+            "source.ttf": {
+                "close": "source_icon",
+                "re.map": {"source_codepoint": "U+F0123", "codepoint": "U+E001",},
+            },
+            /* SVG paths are relative to the mapping file. */
+            "svg": {"close-box": {"svg": ".//shape.svg", "codepoint": "U+E000"},},
+        }"#,
+    )
+    .unwrap();
+    let result = run(path, "mixed.jsonc", "mixed-jsonc.ttf", &["source.ttf"]);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert_eq!(fs::read(path.join("mixed-jsonc.ttf")).unwrap(), bytes);
+
     let ttf = Face::parse(&bytes, 0).unwrap();
     let font = FontRef::new(&bytes).unwrap();
     let data = ShaperData::new(&font);
