@@ -86,6 +86,22 @@ fn builds_and_shapes_svg_and_font_icons() {
     let result = run(path, "collision.json", "collision.ttf", &[]);
     assert!(result.status.success());
     assert!(String::from_utf8_lossy(&result.stderr).contains("conflicting"));
+
+    for (flag, output) in [("-q", "quiet-short.ttf"), ("--quiet", "quiet-long.ttf")] {
+        let result = run(path, "collision.json", output, &[flag]);
+        assert!(result.status.success());
+        assert!(result.stdout.is_empty());
+        assert!(result.stderr.is_empty());
+        assert_eq!(
+            fs::read(path.join(output)).unwrap(),
+            fs::read(path.join("collision.ttf")).unwrap()
+        );
+    }
+
+    let result = run(path, "mixed.json", "quiet-error.ttf", &["--quiet"]);
+    assert!(!result.status.success());
+    assert!(result.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("unknown font filename"));
 }
 
 #[test]

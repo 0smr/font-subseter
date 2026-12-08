@@ -16,6 +16,8 @@ Rust and Cargo are the only build tools required. The default family is `Subset 
 
 Add `--weight=500` to select weight 500 for every input font with a `wght` axis. Use a value within each of those fonts' weight ranges. Static fonts, variable fonts without a weight axis, and SVG icons import as usual. Other axes use their default values.
 
+In an interactive terminal, a single progress line shows the glyph currently being processed. Pass `-q` or `--quiet` to hide progress, warnings, and the completion message. Errors still print to stderr.
+
 ## Mapping file
 
 ```json

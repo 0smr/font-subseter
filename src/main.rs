@@ -4,8 +4,9 @@ mod outline;
 use std::{
     collections::BTreeSet,
     fmt, fs,
-    io::Write,
+    io::{self, IsTerminal, Write},
     path::{Path, PathBuf},
+    time::{Duration, Instant},
 };
 
 use anyhow::{Context, Result, bail, ensure};
@@ -14,7 +15,7 @@ use serde::{
     de::{MapAccess, Visitor},
 };
 
-const USAGE: &str = "Usage: font-subsetter --mapping ICONS.json --output FONT.ttf [--family NAME] [--weight=VALUE] [FONT ...]";
+const USAGE: &str = "Usage: font-subsetter --mapping ICONS.json --output FONT.ttf [--family NAME] [--weight=VALUE] [-q|--quiet] [FONT ...]";
 const WEIGHT_AXIS: ttf_parser::Tag = ttf_parser::Tag::from_bytes(b"wght");
 
 #[derive(Deserialize)]
@@ -72,6 +73,10 @@ fn run() -> Result<()> {
         .opt_value_from_str("--family")?
         .unwrap_or_else(|| "Subset Icons".into());
     let weight: Option<f32> = args.opt_value_from_str("--weight")?;
+    let mut quiet = false;
+    while args.contains(["-q", "--quiet"]) {
+        quiet = true;
+    }
     ensure!(
         weight.is_none_or(f32::is_finite),
         "--weight must be a finite number"
@@ -123,7 +128,7 @@ fn run() -> Result<()> {
         })
         .collect::<Result<Vec<_>>>()?;
 
-    let glyphs = load_glyphs(&mapping, &sources)?;
+    let glyphs = load_glyphs(&mapping, &sources, quiet)?;
     let bytes = font::build(&family, &glyphs)?;
     let directory = parent(&output);
 
@@ -135,7 +140,9 @@ fn run() -> Result<()> {
     staged
         .persist_noclobber(&output)
         .with_context(|| format!("creating {}", output.display()))?;
-    println!("Wrote {} with {} icons", output.display(), glyphs.len());
+    if !quiet {
+        println!("Wrote {} with {} icons", output.display(), glyphs.len());
+    }
     Ok(())
 }
 
@@ -152,6 +159,7 @@ fn parent(path: &Path) -> &Path {
 fn load_glyphs(
     mapping: &Path,
     sources: &[(&PathBuf, ttf_parser::Face<'_>)],
+    quiet: bool,
 ) -> Result<Vec<font::Icon>> {
     let bytes = fs::read(mapping).with_context(|| format!("reading {}", mapping.display()))?;
     let Ordered(groups): Ordered<Ordered<Entry>> =
@@ -165,6 +173,8 @@ fn load_glyphs(
             path.display()
         );
     }
+    let total = groups.iter().map(|(_, entries)| entries.0.len()).sum();
+    let mut progress = GlyphProgress::new(total, quiet);
     let mut names = BTreeSet::new();
     let mut encoded = BTreeSet::new();
     let mut pending = Vec::new();
@@ -188,6 +198,7 @@ fn load_glyphs(
                         .all(|c| c.is_ascii_alphanumeric() || b"-_ .".contains(&c) && c != b' '),
                 "invalid glyph name {name:?}"
             );
+            progress.show(&name);
             let normalized = name.replace(['-', '.'], "_");
             let (source_name, source_cp, codepoint, svg) = match entry {
                 Entry::Same(true) if source.is_some() => (Some(name.clone()), None, None, None),
@@ -217,7 +228,9 @@ fn load_glyphs(
                         .find(|&id| face.glyph_name(id) == Some(target.as_str()))
                 };
                 let Some(id) = id else {
-                    eprintln!("Warning: {group}: source glyph for {name} not found; skipped");
+                    progress.warn(format_args!(
+                        "{group}: source glyph for {name} not found; skipped"
+                    ));
                     continue;
                 };
                 outline::from_font(face, id)
@@ -231,7 +244,9 @@ fn load_glyphs(
                     .with_context(|| format!("reading SVG glyph {name}"))?
             };
             if names.contains(&normalized) || codepoint.is_some_and(|cp| encoded.contains(&cp)) {
-                eprintln!("Warning: {group}: conflicting name or codepoint for {name}; skipped");
+                progress.warn(format_args!(
+                    "{group}: conflicting name or codepoint for {name}; skipped"
+                ));
                 continue;
             }
             names.insert(normalized.clone());
@@ -241,6 +256,7 @@ fn load_glyphs(
             pending.push((normalized, codepoint, glyph, advance));
         }
     }
+    drop(progress);
     ensure!(!pending.is_empty(), "no valid glyphs in mapping");
     let mut next = 0xE000;
     let mut icons = Vec::new();
@@ -265,6 +281,66 @@ fn load_glyphs(
         });
     }
     Ok(icons)
+}
+
+struct GlyphProgress {
+    quiet: bool,
+    interactive: bool,
+    current: usize,
+    total: usize,
+    last_draw: Option<Instant>,
+}
+
+impl GlyphProgress {
+    fn new(total: usize, quiet: bool) -> Self {
+        Self {
+            quiet,
+            interactive: !quiet
+                && io::stderr().is_terminal()
+                && std::env::var("TERM").as_deref() != Ok("dumb"),
+            current: 0,
+            total,
+            last_draw: None,
+        }
+    }
+
+    fn show(&mut self, name: &str) {
+        self.current += 1;
+        if !self.interactive
+            || (self.current < self.total
+                && self
+                    .last_draw
+                    .is_some_and(|last| last.elapsed() < Duration::from_millis(50)))
+        {
+            return;
+        }
+        let Some((terminal_size::Width(columns), _)) = terminal_size::terminal_size() else {
+            return;
+        };
+        let width = usize::from(columns.saturating_sub(1));
+        let line = format!("Glyphs {}/{} {name}", self.current, self.total);
+        let _ = write!(io::stderr(), "\r\x1b[2K{line:.width$}");
+        self.last_draw = Some(Instant::now());
+    }
+
+    fn warn(&mut self, message: fmt::Arguments<'_>) {
+        if !self.quiet {
+            self.clear();
+            eprintln!("Warning: {message}");
+        }
+    }
+
+    fn clear(&mut self) {
+        if self.last_draw.take().is_some() {
+            let _ = write!(io::stderr(), "\r\x1b[2K");
+        }
+    }
+}
+
+impl Drop for GlyphProgress {
+    fn drop(&mut self) {
+        self.clear();
+    }
 }
 
 fn parse_codepoint(value: &str) -> Result<char> {
