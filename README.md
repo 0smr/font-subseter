@@ -14,6 +14,8 @@ cargo run --release --locked --manifest-path tools/font-subsetter/Cargo.toml -- 
 
 Rust and Cargo are the only build tools required. The default family is `Subset Icons`. A custom family must include at least one ASCII letter or digit for the PostScript name. The command creates the output directory if needed and refuses to overwrite an existing font.
 
+Add `--weight=500` to select weight 500 for every input font with a `wght` axis. Use a value within each of those fonts' weight ranges. Static fonts, variable fonts without a weight axis, and SVG icons import as usual. Other axes use their default values.
+
 ## Mapping file
 
 ```json
@@ -34,7 +36,7 @@ Font groups match input filenames; `svg` is reserved. `true` selects a source gl
 
 Output codepoints are optional. Explicit values are reserved first; other icons receive sequential values from `U+E000` to `U+F8FF` in mapping order. Adding or removing icons can change automatic values. Explicit values use `U+XXXX` notation with four to six hex digits. Names are case-sensitive, start with an ASCII letter, and contain 2–63 ASCII letters, digits, hyphens, periods, or underscores. Hyphens and periods become underscores in output glyph names and ligatures. The longest match wins when names share a prefix.
 
-The output is a static, unhinted icon font. The tool rebuilds selected TrueType and CFF outlines at 1000 units per em, resolves composite outlines, scales advances, and uses default instances of variable inputs. Source shaping tables and metadata are replaced by the generated font's tables. Color and bitmap glyphs, font collections, and compressed webfont inputs are unsupported. Keep the input licenses and attribution when redistributing the result.
+The output is a static, unhinted icon font. The tool rebuilds selected TrueType and CFF outlines at 1000 units per em, resolves composite outlines, and scales advances. Variable inputs use their default instances when `--weight` is omitted. Source shaping tables and metadata are replaced by the generated font's tables. Color and bitmap glyphs, font collections, and compressed webfont inputs are unsupported. Keep the input licenses and attribution when redistributing the result.
 
 SVG icons use solid, opaque, nonzero-winding fills and support affine transforms. Convert strokes and text to filled outlines and flatten clipping, masks, filters, and overlapping shapes before import. The tool centers each SVG outline in a 1000-unit square with 50 units of padding before rounding the outline to font coordinates.
 

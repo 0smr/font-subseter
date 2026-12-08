@@ -14,8 +14,8 @@ use serde::{
     de::{MapAccess, Visitor},
 };
 
-const USAGE: &str =
-    "Usage: font-subsetter --mapping ICONS.json --output FONT.ttf [--family NAME] [FONT ...]";
+const USAGE: &str = "Usage: font-subsetter --mapping ICONS.json --output FONT.ttf [--family NAME] [--weight=VALUE] [FONT ...]";
+const WEIGHT_AXIS: ttf_parser::Tag = ttf_parser::Tag::from_bytes(b"wght");
 
 #[derive(Deserialize)]
 #[serde(untagged)]
@@ -71,6 +71,11 @@ fn run() -> Result<()> {
     let family: String = args
         .opt_value_from_str("--family")?
         .unwrap_or_else(|| "Subset Icons".into());
+    let weight: Option<f32> = args.opt_value_from_str("--weight")?;
+    ensure!(
+        weight.is_none_or(f32::is_finite),
+        "--weight must be a finite number"
+    );
     ensure!(
         output
             .extension()
@@ -91,13 +96,29 @@ fn run() -> Result<()> {
     let sources = source_data
         .iter()
         .map(|(path, bytes)| {
-            let face = ttf_parser::Face::parse(bytes, 0)
+            let mut face = ttf_parser::Face::parse(bytes, 0)
                 .with_context(|| format!("reading font {}", path.display()))?;
             ensure!(
                 ttf_parser::fonts_in_collection(bytes).is_none(),
                 "provide individual TTF/OTF files instead of {}",
                 path.display()
             );
+            if let Some(weight) = weight
+                && let Some(axis) = face
+                    .variation_axes()
+                    .into_iter()
+                    .find(|axis| axis.tag == WEIGHT_AXIS)
+            {
+                ensure!(
+                    (axis.min_value..=axis.max_value).contains(&weight),
+                    "--weight {weight} is outside the range {}–{} for {}",
+                    axis.min_value,
+                    axis.max_value,
+                    path.display()
+                );
+                face.set_variation(WEIGHT_AXIS, weight)
+                    .with_context(|| format!("setting weight for {}", path.display()))?;
+            }
             Ok((path, face))
         })
         .collect::<Result<Vec<_>>>()?;

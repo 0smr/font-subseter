@@ -2,6 +2,14 @@ use std::{fs, path::Path, process::Command};
 
 use harfrust::{FontRef, ShapeOptions, ShaperData, UnicodeBuffer};
 use ttf_parser::Face;
+use write_fonts::{
+    FontBuilder,
+    read::types::{F2Dot14, Fixed, GlyphId, Tag},
+    tables::{
+        fvar::{AxisInstanceArrays, Fvar, VariationAxisRecord},
+        gvar::{GlyphDelta, GlyphDeltas, GlyphVariations, Gvar, Tent},
+    },
+};
 
 #[test]
 fn builds_and_shapes_svg_and_font_icons() {
@@ -29,9 +37,14 @@ fn builds_and_shapes_svg_and_font_icons() {
     )
     .unwrap();
     assert!(
-        run(path, "mixed.json", "mixed.ttf", &["source.ttf"])
-            .status
-            .success()
+        run(
+            path,
+            "mixed.json",
+            "mixed.ttf",
+            &["--weight=500", "source.ttf"]
+        )
+        .status
+        .success()
     );
 
     let bytes = fs::read(path.join("mixed.ttf")).unwrap();
@@ -75,11 +88,110 @@ fn builds_and_shapes_svg_and_font_icons() {
     assert!(String::from_utf8_lossy(&result.stderr).contains("conflicting"));
 }
 
-fn run(path: &Path, mapping: &str, output: &str, sources: &[&str]) -> std::process::Output {
+#[test]
+fn selects_variable_weight_for_outlines_and_advances() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    fs::write(
+        path.join("shape.svg"),
+        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20">
+            <path d="M0 0 H20 V20 H0 Z"/>
+        </svg>"#,
+    )
+    .unwrap();
+    fs::write(
+        path.join("source.json"),
+        r#"{"svg":{"square":{"svg":"shape.svg","codepoint":"U+E000"}}}"#,
+    )
+    .unwrap();
+    assert!(run(path, "source.json", "source.ttf", &[]).status.success());
+
+    let source = fs::read(path.join("source.ttf")).unwrap();
+    let face = Face::parse(&source, 0).unwrap();
+    let square = face.glyph_index('\u{E000}').unwrap();
+    let variations = (0..face.number_of_glyphs())
+        .map(|id| {
+            let mut deltas = Vec::new();
+            if id == square.0 {
+                // Move the four contour points and increase the advance via the right phantom point.
+                let points = [80, 80, 80, 80, 0, 80, 0, 0];
+                deltas.push(GlyphDeltas::new(
+                    vec![Tent::new(F2Dot14::from_f32(1.0), None)],
+                    points.map(|x| GlyphDelta::required(x, 0)).to_vec(),
+                ));
+            }
+            GlyphVariations::new(GlyphId::new(id.into()), deltas)
+        })
+        .collect();
+    let axis = VariationAxisRecord::new(
+        Tag::new(b"wght"),
+        Fixed::from_i32(100),
+        Fixed::from_i32(400),
+        Fixed::from_i32(900),
+        0,
+        256.into(),
+    );
+    let mut font = FontBuilder::new();
+    font.copy_missing_tables(write_fonts::read::FontRef::new(&source).unwrap())
+        .add_table(&Fvar::new(AxisInstanceArrays::new(vec![axis], vec![])))
+        .unwrap()
+        .add_table(&Gvar::new(variations, 1).unwrap())
+        .unwrap();
+    fs::write(path.join("variable.ttf"), font.build()).unwrap();
+    fs::write(
+        path.join("icons.json"),
+        r#"{"variable.ttf":{"square":true}}"#,
+    )
+    .unwrap();
+
+    for (output, args, x_min, advance) in [
+        ("default.ttf", &["variable.ttf"][..], 50, 1000),
+        (
+            "medium.ttf",
+            &["--weight=500", "variable.ttf"][..],
+            66,
+            1016,
+        ),
+        (
+            "heavy.ttf",
+            &["--weight", "900", "variable.ttf"][..],
+            130,
+            1080,
+        ),
+    ] {
+        let result = run(path, "icons.json", output, args);
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let bytes = fs::read(path.join(output)).unwrap();
+        let subset = Face::parse(&bytes, 0).unwrap();
+        let id = subset.glyph_index('\u{E000}').unwrap();
+        assert!(!subset.is_variable());
+        assert_eq!(subset.glyph_bounding_box(id).unwrap().x_min, x_min);
+        assert_eq!(subset.glyph_hor_advance(id), Some(advance));
+    }
+
+    let result = run(
+        path,
+        "icons.json",
+        "invalid.ttf",
+        &["--weight=950", "variable.ttf"],
+    );
+    assert!(!result.status.success());
+    assert!(
+        String::from_utf8_lossy(&result.stderr)
+            .contains("outside the range 100–900 for variable.ttf")
+    );
+    assert!(!path.join("invalid.ttf").exists());
+}
+
+fn run(path: &Path, mapping: &str, output: &str, args: &[&str]) -> std::process::Output {
     Command::new(env!("CARGO_BIN_EXE_font-subsetter"))
         .current_dir(path)
         .args(["--mapping", mapping, "--output", output])
-        .args(sources)
+        .args(args)
         .output()
         .unwrap()
 }
