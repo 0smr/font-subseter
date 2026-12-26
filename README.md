@@ -2,9 +2,33 @@
 
 Build a single TrueType icon font from selected glyphs in existing fonts, SVG outlines, or both. Each icon is accessible by its output codepoint and by typing its JSON name in an app that supports OpenType standard ligatures (`liga`).
 
-## Run from a Git submodule
+## Installation
 
-With this repository checked out at `tools/font-subsetter` inside a parent project, run this command from the parent project root.
+With Git, Rust, and Cargo installed, clone the repository and install the command.
+
+```sh
+git clone https://github.com/0smr/font-subseter
+cd font-subseter
+cargo install --locked --path .
+```
+
+To update an existing installation, run these commands from the repository root.
+
+```sh
+git pull https://github.com/0smr/font-subseter
+cargo install --locked --path .
+```
+
+## Usage
+
+Run the installed command from your project root.
+
+```sh
+font-subsetter --mapping icons.json --output assets/icons.ttf --family "Icon Font" \
+  vendor/first.ttf vendor/second.otf
+```
+
+Alternatively, if you use this repository as a Git submodule at `tools/font-subsetter`, you can run it directly from the parent project root.
 
 ```sh
 cargo run --release --locked --manifest-path tools/font-subsetter/Cargo.toml -- \
@@ -12,7 +36,7 @@ cargo run --release --locked --manifest-path tools/font-subsetter/Cargo.toml -- 
   vendor/first.ttf vendor/second.otf
 ```
 
-Rust and Cargo are the only build tools required. The default family is `Subset Icons`. A custom family must include at least one ASCII letter or digit for the PostScript name. The command creates the output directory if needed and refuses to overwrite an existing font.
+The default family is `Subset Icons`. A custom family must include at least one ASCII letter or digit for the PostScript name. The command creates the output directory if needed and refuses to overwrite an existing font.
 
 Add `--weight=500` to select weight 500 for every input font with a `wght` axis. Use a value within each of those fonts' weight ranges. Static fonts, variable fonts without a weight axis, and SVG icons import as usual. Other axes use their default values.
 
